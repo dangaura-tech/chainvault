@@ -130,6 +130,18 @@ await vault.getReward();   // claim rewards
 await vault.exit();        // withdraw everything + claim
 ```
 
+Staking without a separate approval transaction (EIP-2612, requires a permit-enabled staking token),
+or on behalf of another account:
+
+```ts
+const sig = ethers.Signature.from(await me.signTypedData(domain, types, { owner, spender: vault, value, nonce, deadline }));
+await vault.stakeWithPermit(value, deadline, sig.v, sig.r, sig.s);   // permit + stake in one transaction
+await vault.stakeFor(beneficiary, value);                            // tokens from caller, stake credited to beneficiary
+```
+
+`stakeWithPermit` skips the permit when the allowance already suffices, so a front-run of the signature
+cannot make it revert.
+
 ## Project structure
 
 ```
@@ -140,7 +152,7 @@ contracts/
 ├── governance/VaultGovernor.sol
 ├── governance/VaultTimelock.sol
 ├── distribution/MerkleDistributor.sol
-└── mocks/MockERC20.sol        # test token with optional transfer fee
+└── mocks/                     # MockERC20 (optional transfer fee), MockPermitToken (EIP-2612)
 scripts/deploy.ts
 scripts/build-merkle.ts        # CSV -> Merkle root and proofs (scripts/lib/merkle.ts)
 test/                          # Hardhat + chai + network-helpers (time travel)

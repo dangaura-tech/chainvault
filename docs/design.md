@@ -18,6 +18,14 @@ guarantees that the vault can always pay every claim.
 When `stakingToken == rewardsToken`, `notifyRewardAmount` subtracts `totalSupply` from the
 balance before checking solvency so that user deposits can never be counted as rewards.
 
+### Permit and delegated staking
+`stakeWithPermit` lets a user stake in one transaction. Because anyone can submit a signed
+permit before the user does (front-running), the vault only calls `permit` when the current
+allowance is insufficient and reverts with `PermitFailed` only if the allowance is still
+short afterwards. `stakeFor` credits the stake to a beneficiary while pulling tokens from the
+caller; it resets the beneficiary's lock timer like any stake, which costs the caller tokens
+and therefore cannot be used to grief for free.
+
 ### Early-withdrawal fee
 `lastStakeTime` is reset on every stake. Withdrawing within `lockDuration` of the last
 stake pays `earlyWithdrawFeeBps` to `feeRecipient`. This discourages "just-in-time"
