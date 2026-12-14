@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {IERC20Permit} from "@openzeppelin/contracts/token/ERC20/extensions/IERC20Permit.sol";
 import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Pausable} from "@openzeppelin/contracts/utils/Pausable.sol";
@@ -54,6 +55,7 @@ contract StakingVault is Ownable, Pausable, ReentrancyGuard {
     error FeeTooHigh();
     error ZeroAddress();
     error CannotRecoverStakingToken();
+    error PermitFailed();
 
     constructor(address owner_, IERC20 stakingToken_, IERC20 rewardsToken_) Ownable(owner_) {
         if (address(stakingToken_) == address(0) || address(rewardsToken_) == address(0)) revert ZeroAddress();
@@ -108,15 +110,51 @@ contract StakingVault is Ownable, Pausable, ReentrancyGuard {
     }
 
     function stake(uint256 amount) external nonReentrant whenNotPaused updateReward(msg.sender) {
+        _stake(msg.sender, msg.sender, amount);
+    }
+
+    /// @notice Stake on behalf of `beneficiary`; the tokens are pulled from the caller.
+    /// @dev    The beneficiary's lock timer restarts, so third parties can grief a user's
+    ///         fee-free exit only by paying for it with their own tokens.
+    function stakeFor(address beneficiary, uint256 amount)
+        external
+        nonReentrant
+        whenNotPaused
+        updateReward(beneficiary)
+    {
+        if (beneficiary == address(0)) revert ZeroAddress();
+        _stake(msg.sender, beneficiary, amount);
+    }
+
+    /// @notice Approve and stake in one transaction using an EIP-2612 signature.
+    /// @dev    `permit` is skipped when the allowance already suffices, so a
+    ///         front-run of the signature cannot make this call revert.
+    function stakeWithPermit(uint256 amount, uint256 deadline, uint8 v, bytes32 r, bytes32 s)
+        external
+        nonReentrant
+        whenNotPaused
+        updateReward(msg.sender)
+    {
+        if (stakingToken.allowance(msg.sender, address(this)) < amount) {
+            // solhint-disable-next-line no-empty-blocks
+            try IERC20Permit(address(stakingToken)).permit(msg.sender, address(this), amount, deadline, v, r, s) {}
+            catch {
+                revert PermitFailed();
+            }
+        }
+        _stake(msg.sender, msg.sender, amount);
+    }
+
+    function _stake(address from, address to, uint256 amount) internal {
         if (amount == 0) revert ZeroAmount();
         // Support fee-on-transfer tokens by crediting the amount actually received.
         uint256 before = stakingToken.balanceOf(address(this));
-        stakingToken.safeTransferFrom(msg.sender, address(this), amount);
+        stakingToken.safeTransferFrom(from, address(this), amount);
         uint256 received = stakingToken.balanceOf(address(this)) - before;
         totalSupply += received;
-        balanceOf[msg.sender] += received;
-        lastStakeTime[msg.sender] = block.timestamp;
-        emit Staked(msg.sender, received);
+        balanceOf[to] += received;
+        lastStakeTime[to] = block.timestamp;
+        emit Staked(to, received);
     }
 
     function withdraw(uint256 amount) public nonReentrant updateReward(msg.sender) {
